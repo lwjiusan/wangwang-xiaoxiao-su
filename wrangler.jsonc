@@ -1,0 +1,30 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "wangwang-xiaoxiao-su",
+	"main": "worker/index.ts",
+	"compatibility_date": "2026-08-01",
+	"compatibility_flags": [
+		"nodejs_compat"
+	],
+	"keep_vars": true,
+	"assets": {
+		"directory": "./dist",
+		"binding": "ASSETS",
+		"run_worker_first": [
+			"/api/*"
+		]
+	},
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "wangwang-xiaoxiao-db",
+			"database_id": "2b3e3a7b-c857-41f1-a8f5-f87f20d50249"
+		}
+	],
+	"r2_buckets": [
+		{
+			"bucket_name": "wangwang-xiaoxiao-photos",
+			"binding": "PHOTOS"
+		}
+	]
+}

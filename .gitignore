@@ -1,0 +1,57 @@
+# Dependencies
+node_modules/
+
+# Build output and caches
+dist/
+.wrangler/
+.cache/
+.vite/
+.turbo/
+.parcel-cache/
+coverage/
+*.tsbuildinfo
+
+# Local environment and Cloudflare variables
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+wrangler.local.json
+wrangler.local.jsonc
+wrangler.local.toml
+
+# Credentials, tokens, keys, and local deployment inputs
+*.pem
+*.key
+*.p12
+*.pfx
+credentials*
+secrets*
+*token*
+*account-id*
+*account_id*
+*invite-code*
+*invite_code*
+*notify-key*
+*notify_key*
+
+# Logs and diagnostics
+*.log
+logs/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Archives and local exports
+*.zip
+*.7z
+*.rar
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
