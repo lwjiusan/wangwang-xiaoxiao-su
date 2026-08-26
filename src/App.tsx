@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { InteractionEffect, isEffectType, type EffectPlaybackEvent, type EffectType } from "./InteractionEffect";
 import type { Bootstrap, Entry, EntryType, Mood, Role } from "./types";
 
 type View = "home" | "diary" | "mood" | "interaction" | "feed" | "calendar" | "memories" | "wishes";
@@ -8,8 +9,28 @@ const roleAsset = (role: Role) => role === "wangwang" ? "/assets/wangwang.png" :
 const otherRole = (role: Role): Role => role === "wangwang" ? "xiaoxiao" : "wangwang";
 const moodLabels: Record<string, string> = { happy: "开心 😊", good: "还不错 😌", tired: "有点累 🥱", hug: "想抱抱 🥺", low: "有点低落 🌧️" };
 const interactionLabels: Record<string, { icon: string; label: string }> = {
-  miss: { icon: "♡", label: "我想你了" }, hug: { icon: "🫂", label: "抱抱你" }, rest: { icon: "☕", label: "辛苦啦" }, cheer: { icon: "🌻", label: "加油呀" }, goodnight: { icon: "🌙", label: "晚安哦" }
+  miss: { icon: "♡", label: "我想你了" }, hug: { icon: "🫂", label: "抱抱你" }, care: { icon: "☕", label: "辛苦啦" }, rest: { icon: "☕", label: "辛苦啦" }, cheer: { icon: "🌻", label: "加油呀" }, night: { icon: "🌙", label: "晚安哦" }, goodnight: { icon: "🌙", label: "晚安哦" }
 };
+const effectButtons: EffectType[] = ["hug", "care", "cheer", "night"];
+const PLAYED_EFFECTS_KEY = "wangwang-xiaoxiao-played-effects-v1";
+const playedThisSession = new Set<string>();
+
+function markEffectPlayed(eventId: string) {
+  if (playedThisSession.has(eventId)) return false;
+  try {
+    const stored = JSON.parse(localStorage.getItem(PLAYED_EFFECTS_KEY) || "[]");
+    const played = Array.isArray(stored) ? stored.filter((item): item is string => typeof item === "string") : [];
+    if (played.includes(eventId)) {
+      playedThisSession.add(eventId);
+      return false;
+    }
+    localStorage.setItem(PLAYED_EFFECTS_KEY, JSON.stringify([...played.slice(-199), eventId]));
+  } catch {
+    // Session memory still prevents duplicate playback when storage is unavailable.
+  }
+  playedThisSession.add(eventId);
+  return true;
+}
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, init);
@@ -135,14 +156,14 @@ function InteractionPage({ role, interactions, onSent }: { role: Role; interacti
   const [flying, setFlying] = useState<string | null>(null);
   async function send(kind: string) {
     setFlying(kind);
-    const item = await api<Bootstrap["interactions"][number]>("/api/interactions", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind }) });
+    const item = await api<Bootstrap["interactions"][number]>("/api/interactions", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind, effect: isEffectType(kind) ? kind : null }) });
     onSent(item); setTimeout(() => setFlying(null), 1800);
   }
   return <><Header eyebrow="轻轻敲一下对方的心" title="传递想念" />
     <section className="distance-scene"><div className="cities"><span>徐州<small>望望</small></span><i>✈</i><span>深圳<small>晓晓</small></span></div><img src="/assets/hug.png" /></section>
     <h2 className="center-title">想给{roleName(otherRole(role))}什么？</h2>
     <div className="actions"><button className="main-action" onClick={() => send("miss")}><b>♡</b><span><strong>我想你了</strong><small>点击后立即告诉对方</small></span></button>
-      <div>{Object.entries(interactionLabels).filter(([key]) => key !== "miss").map(([key, item]) => <button onClick={() => send(key)} key={key}><span>{item.icon}</span>{item.label}</button>)}</div></div>
+      <div>{effectButtons.map((key) => <button onClick={() => send(key)} key={key}><span>{interactionLabels[key].icon}</span>{interactionLabels[key].label}</button>)}</div></div>
     <div className="section-head"><h3>最近的轻轻回应</h3></div>
     <div className="touch-list">{interactions.slice(0, 5).map((item) => <div key={item.id}><span>{interactionLabels[item.kind]?.icon || "♥"}</span><p><b>{roleName(item.sender)}</b>{interactionLabels[item.kind]?.label || "想你了"}<small>{dateText(item.created_at)}</small></p></div>)}</div>
     {flying && <div className="heart-flight"><span>♥</span><b>{interactionLabels[flying]?.label}已经出发</b><small>正在飞向{roleName(otherRole(role))}</small></div>}
@@ -216,9 +237,75 @@ function App() {
   const [view, setViewState] = useState<View>(initialView || "home");
   const [modalType, setModalType] = useState<EntryType | null>(null);
   const [notice, setNotice] = useState("");
+  const [effectQueue, setEffectQueue] = useState<EffectPlaybackEvent[]>([]);
+  const pollCursor = useRef("");
+
+  const enqueueEffect = useCallback((candidate: { eventId?: unknown; effect?: unknown; sender?: unknown }) => {
+    const eventId = candidate.eventId;
+    const effect = candidate.effect;
+    if (typeof eventId !== "string" || !eventId || !isEffectType(effect)) return;
+    if (!markEffectPlayed(eventId)) return;
+    const sender = candidate.sender === "wangwang" || candidate.sender === "xiaoxiao" ? candidate.sender : undefined;
+    setEffectQueue((queue) => [...queue, { eventId, effect, sender }]);
+  }, []);
+
+  const dismissEffect = useCallback(() => setEffectQueue((queue) => queue.slice(1)), []);
 
   const load = useCallback(async () => { try { setData(await api<Bootstrap>("/api/bootstrap")); } catch { setData(null); } finally { setAuthChecked(true); } }, []);
   useEffect(() => { load(); if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {}); }, [load]);
+  useEffect(() => {
+    if (!("serviceWorker" in navigator)) return;
+    const receiveEffect = (message: MessageEvent) => {
+      const payload = message.data;
+      if (payload?.type === "interaction-effect") enqueueEffect(payload);
+    };
+    navigator.serviceWorker.addEventListener("message", receiveEffect);
+    return () => navigator.serviceWorker.removeEventListener("message", receiveEffect);
+  }, [enqueueEffect]);
+
+  useEffect(() => {
+    if (!data) return;
+    const url = new URL(location.href);
+    const eventId = url.searchParams.get("eventId");
+    const effect = url.searchParams.get("effect");
+    if (eventId && isEffectType(effect)) {
+      enqueueEffect({ eventId, effect, sender: otherRole(data.role) });
+      url.searchParams.delete("eventId");
+      url.searchParams.delete("effect");
+      history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    }
+  }, [data?.role, enqueueEffect]);
+
+  useEffect(() => {
+    if (!data) return;
+    pollCursor.current = data.serverTime;
+    let disposed = false;
+    let running = false;
+    const poll = async () => {
+      if (disposed || running || document.visibilityState !== "visible") return;
+      running = true;
+      try {
+        const result = await api<{ interactions: Bootstrap["interactions"]; cursor: string }>(`/api/interactions/pending?since=${encodeURIComponent(pollCursor.current)}`);
+        if (disposed) return;
+        pollCursor.current = result.cursor;
+        result.interactions.forEach((interaction) => {
+          if (interaction.sender !== data.role && interaction.effect) enqueueEffect({ eventId: interaction.id, effect: interaction.effect, sender: interaction.sender });
+        });
+      } catch {
+        // Web Push remains primary; polling retries on the next interval.
+      } finally {
+        running = false;
+      }
+    };
+    const timer = window.setInterval(poll, 3000);
+    const pollWhenVisible = () => { if (document.visibilityState === "visible") void poll(); };
+    document.addEventListener("visibilitychange", pollWhenVisible);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", pollWhenVisible);
+    };
+  }, [data?.role, data?.serverTime, enqueueEffect]);
   function setView(next: View) { setViewState(next); history.replaceState(null, "", next === "home" ? "/" : `/?view=${next}`); window.scrollTo({ top: 0, behavior: "smooth" }); }
   const entries = useMemo(() => data?.entries || [], [data]);
   const byType = (type: EntryType) => entries.filter((entry) => entry.type === type);
@@ -253,7 +340,9 @@ function App() {
     {view === "wishes" && <Wishes entries={byType("wish")} onAdd={() => setModalType("wish")} onToggle={toggleWish} />}
     <BottomNav view={view} setView={setView} onAdd={addForView} />
     {notice && <button className="notice" onClick={() => setNotice("")}>{notice}</button>}
-  </section>{modalType && <EntryModal type={modalType} onClose={() => setModalType(null)} onCreated={created} />}</main>;
+  </section>{modalType && <EntryModal type={modalType} onClose={() => setModalType(null)} onCreated={created} />}
+    {effectQueue[0] && <InteractionEffect key={effectQueue[0].eventId} event={effectQueue[0]} recipient={data.role} onClose={dismissEffect} />}
+  </main>;
 }
 
 export default App;

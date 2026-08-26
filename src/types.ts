@@ -25,6 +25,7 @@ export interface Interaction {
   id: string;
   sender: Role;
   kind: string;
+  effect: "hug" | "care" | "cheer" | "night" | null;
   created_at: string;
 }
 
@@ -34,4 +35,5 @@ export interface Bootstrap {
   moods: Mood[];
   interactions: Interaction[];
   vapidPublicKey: string;
+  serverTime: string;
 }

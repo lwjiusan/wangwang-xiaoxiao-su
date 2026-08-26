@@ -3,6 +3,8 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { buildPushPayload, type PushSubscription, type VapidKeys } from "@block65/webcrypto-web-push";
 
 type Role = "wangwang" | "xiaoxiao";
+type EffectType = "hug" | "care" | "cheer" | "night";
+type InteractionRow = { id: string; sender: Role; kind: string; created_at: string };
 
 type Env = {
   DB: D1Database;
@@ -55,13 +57,30 @@ function friendlyName(role: Role) {
   return role === "wangwang" ? "望望" : "晓晓";
 }
 
+function normalizeInteractionKind(value: string) {
+  if (value === "rest") return "care";
+  if (value === "goodnight") return "night";
+  return value;
+}
+
+function effectForKind(kind: string): EffectType | null {
+  const normalized = normalizeInteractionKind(kind);
+  return normalized === "hug" || normalized === "care" || normalized === "cheer" || normalized === "night" ? normalized : null;
+}
+
+function serializeInteraction(interaction: InteractionRow) {
+  return { ...interaction, effect: effectForKind(interaction.kind) };
+}
+
 function interactionCopy(kind: string, sender: Role) {
   const from = friendlyName(sender);
   const copies: Record<string, string> = {
     miss: `${from}说：我想你了`,
     hug: `${from}送来了一个抱抱`,
     cheer: `${from}在为你加油`,
+    care: `${from}说：今天辛苦啦`,
     rest: `${from}说：今天辛苦啦`,
+    night: `${from}轻轻说了晚安`,
     goodnight: `${from}轻轻说了晚安`
   };
   return copies[kind] || `${from}轻轻敲了敲你的心`;
@@ -101,17 +120,19 @@ app.use("/api/*", async (c, next) => {
 });
 
 app.get("/api/bootstrap", async (c) => {
+  const serverTime = new Date().toISOString();
   const [entries, moods, interactions] = await Promise.all([
     c.env.DB.prepare("SELECT * FROM entries ORDER BY COALESCE(event_date, created_at) DESC, created_at DESC LIMIT 200").all(),
     c.env.DB.prepare("SELECT role, mood, message, need, mood_date FROM moods WHERE mood_date = ? ORDER BY role").bind(todayInChina()).all(),
-    c.env.DB.prepare("SELECT * FROM interactions ORDER BY created_at DESC LIMIT 30").all()
+    c.env.DB.prepare("SELECT * FROM interactions ORDER BY created_at DESC LIMIT 30").all<InteractionRow>()
   ]);
   return c.json({
     role: c.get("role"),
     entries: entries.results,
     moods: moods.results,
-    interactions: interactions.results,
-    vapidPublicKey: c.env.VAPID_PUBLIC_KEY || ""
+    interactions: interactions.results.map(serializeInteraction),
+    vapidPublicKey: c.env.VAPID_PUBLIC_KEY || "",
+    serverTime
   });
 });
 
@@ -177,11 +198,22 @@ app.post("/api/moods", async (c) => {
   return c.json({ role, mood: body.mood, message: body.message || "", need: body.need || "", mood_date: date });
 });
 
+app.get("/api/interactions/pending", async (c) => {
+  const since = String(c.req.query("since") || "");
+  if (!since || Number.isNaN(Date.parse(since))) return c.json({ error: "互动游标无效" }, 400);
+  const cursor = new Date().toISOString();
+  const interactions = await c.env.DB.prepare(
+    "SELECT * FROM interactions WHERE sender != ? AND created_at > ? AND created_at <= ? ORDER BY created_at ASC LIMIT 20"
+  ).bind(c.get("role"), since, cursor).all<InteractionRow>();
+  return c.json({ interactions: interactions.results.map(serializeInteraction), cursor });
+});
+
 app.post("/api/interactions", async (c) => {
   const sender = c.get("role");
-  const body = await c.req.json<{ kind?: string }>();
-  const kind = String(body.kind || "miss").slice(0, 30);
-  const interaction = { id: crypto.randomUUID(), sender, kind, created_at: new Date().toISOString() };
+  const body = await c.req.json<{ kind?: string; effect?: string | null }>();
+  const kind = normalizeInteractionKind(String(body.effect || body.kind || "miss").slice(0, 30));
+  if (!new Set(["miss", "hug", "care", "cheer", "night"]).has(kind)) return c.json({ error: "互动类型无效" }, 400);
+  const interaction = { id: crypto.randomUUID(), sender, kind, effect: effectForKind(kind), created_at: new Date().toISOString() };
   await c.env.DB.prepare("INSERT INTO interactions (id,sender,kind,created_at) VALUES (?,?,?,?)")
     .bind(interaction.id, sender, kind, interaction.created_at).run();
 
@@ -198,8 +230,18 @@ app.post("/api/interactions", async (c) => {
     await Promise.all(subscriptions.results.map(async (row) => {
       const subscription: PushSubscription = { endpoint: row.endpoint, expirationTime: null, keys: { p256dh: row.p256dh, auth: row.auth } };
       try {
+        const effectUrl = interaction.effect
+          ? `/?view=interaction&effect=${encodeURIComponent(interaction.effect)}&eventId=${encodeURIComponent(interaction.id)}`
+          : "/?view=interaction";
         const payload = await buildPushPayload({
-          data: JSON.stringify({ title: "望望晓晓酥", body: interactionCopy(kind, sender), url: "/?view=interaction" }),
+          data: JSON.stringify({
+            title: "望望晓晓酥",
+            body: interactionCopy(kind, sender),
+            url: effectUrl,
+            eventId: interaction.id,
+            effect: interaction.effect,
+            sender
+          }),
           options: { ttl: 300 }
         }, subscription, vapid);
         const response = await fetch(subscription.endpoint, {

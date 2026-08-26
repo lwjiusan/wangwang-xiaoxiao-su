@@ -42,4 +42,4 @@ npm run cf:dev
 4. 在自动打开的 Cloudflare 官方页面完成登录授权。
 5. 等待窗口显示部署完成，并复制最后出现的 `workers.dev` 地址。
 
-脚本会自动创建 D1、R2、通知密钥和生产 Secrets。邀请码固定为 `623623`，不会把 Cloudflare 密码或 Token 写入源码。
+脚本会自动创建 D1、R2、通知密钥和生产 Secrets。邀请码通过 Cloudflare Secret 配置，不会把 Cloudflare 密码或 Token 写入源码。
